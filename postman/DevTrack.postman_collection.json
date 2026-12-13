@@ -1,0 +1,181 @@
+{
+  "info": {
+    "name": "DevTrack — owner/member smoke test",
+    "description": "Run in order against a disposable development database. Keep Postman's cookie jar enabled. Each run registers three new accounts and deletes its sample project.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:5000" },
+    { "key": "appOrigin", "value": "http://localhost:5173" },
+    { "key": "password", "value": "devtrack-smoke-only" }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": { "exec": ["if (pm.request.method !== 'GET') pm.request.headers.upsert({key: 'Origin', value: pm.variables.get('appOrigin')});"] }
+    }
+  ],
+  "item": [
+    {
+      "name": "Health and start run",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/health" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Database ready', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('ok'); });",
+        "pm.collectionVariables.set('run', Date.now() + '-' + pm.variables.replaceIn('{{$guid}}'));"
+      ] } }]
+    },
+    {
+      "name": "Register visitor",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/auth/register",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"name\":\"Visitor\",\"email\":\"visitor-{{run}}@example.test\",\"password\":\"{{password}}\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Visitor registered', () => pm.response.to.have.status(201));"] } }]
+    },
+    {
+      "name": "Register member",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/auth/register",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"name\":\"Member\",\"email\":\"member-{{run}}@example.test\",\"password\":\"{{password}}\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Member registered', () => pm.response.to.have.status(201));",
+        "pm.collectionVariables.set('memberId', pm.response.json()._id);"
+      ] } }]
+    },
+    {
+      "name": "Register owner",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/auth/register",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"name\":\"Owner\",\"email\":\"owner-{{run}}@example.test\",\"password\":\"{{password}}\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Owner registered without exposing password hash', () => { pm.response.to.have.status(201); pm.expect(pm.response.json()).not.to.have.property('passwordHash'); });"
+      ] } }]
+    },
+    {
+      "name": "Owner creates project",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/projects",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"name\":\"Postman demo\",\"description\":\"Temporary smoke-test project\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Project created', () => pm.response.to.have.status(201));",
+        "pm.collectionVariables.set('projectId', pm.response.json()._id);"
+      ] } }]
+    },
+    {
+      "name": "Owner adds member",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/projects/{{projectId}}/members",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"email\":\"member-{{run}}@example.test\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Member can access the project', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().members.map(member => member._id)).to.include(pm.variables.get('memberId')); });"
+      ] } }]
+    },
+    {
+      "name": "Owner assigns high-priority bug",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/projects/{{projectId}}/issues",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"title\":\"Preview login fails\",\"type\":\"BUG\",\"priority\":\"HIGH\",\"assignee\":\"{{memberId}}\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Assigned bug starts open', () => { pm.response.to.have.status(201); pm.expect(pm.response.json().status).to.eql('OPEN'); });",
+        "pm.collectionVariables.set('issueId', pm.response.json()._id);"
+      ] } }]
+    },
+    {
+      "name": "Sign in as member",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/auth/login",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"email\":\"member-{{run}}@example.test\",\"password\":\"{{password}}\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Member signed in', () => pm.response.to.have.status(200));"] } }]
+    },
+    {
+      "name": "Member sees assigned bug",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/users/me/issues" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Bug appears in My Issues', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().map(issue => issue._id)).to.include(pm.variables.get('issueId')); });"
+      ] } }]
+    },
+    {
+      "name": "Member starts progress",
+      "request": {
+        "method": "PATCH", "url": "{{baseUrl}}/api/issues/{{issueId}}",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"status\":\"IN_PROGRESS\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Bug moved to In Progress', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('IN_PROGRESS'); });"] } }]
+    },
+    {
+      "name": "Member resolves bug",
+      "request": {
+        "method": "PATCH", "url": "{{baseUrl}}/api/issues/{{issueId}}",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"status\":\"RESOLVED\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Bug resolved', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('RESOLVED'); });"] } }]
+    },
+    {
+      "name": "Member filters project board",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/issues?q=preview&status=RESOLVED&priority=HIGH" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Combined filters find only the bug', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().map(issue => issue._id)).to.eql([pm.variables.get('issueId')]); });"
+      ] } }]
+    },
+    {
+      "name": "Member reads dashboard",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/dashboard/stats" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Dashboard counts one resolved issue', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().byStatus.RESOLVED).to.eql(1); });"
+      ] } }]
+    },
+    {
+      "name": "Sign in as visitor",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/auth/login",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"email\":\"visitor-{{run}}@example.test\",\"password\":\"{{password}}\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Visitor signed in', () => pm.response.to.have.status(200));"] } }]
+    },
+    {
+      "name": "Visitor cannot view project",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Project hidden from visitor', () => pm.response.to.have.status(404));"] } }]
+    },
+    {
+      "name": "Sign back in as owner",
+      "request": {
+        "method": "POST", "url": "{{baseUrl}}/api/auth/login",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"email\":\"owner-{{run}}@example.test\",\"password\":\"{{password}}\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Owner signed in', () => pm.response.to.have.status(200));"] } }]
+    },
+    {
+      "name": "Owner deletes project",
+      "request": { "method": "DELETE", "url": "{{baseUrl}}/api/projects/{{projectId}}" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Project deleted', () => pm.response.to.have.status(204));"] } }]
+    },
+    {
+      "name": "Issue is no longer available",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/issues/{{issueId}}" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Issue unavailable after deletion', () => pm.response.to.have.status(404));"] } }]
+    },
+    {
+      "name": "Sign out",
+      "request": { "method": "POST", "url": "{{baseUrl}}/api/auth/logout" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Session cleared', () => pm.response.to.have.status(204));"] } }]
+    }
+  ]
+}

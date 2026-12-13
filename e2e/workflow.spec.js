@@ -1,0 +1,92 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test } from '@playwright/test';
+
+test('owners hand issues off to members through the board', async ({ page, browser, baseURL }) => {
+  const suffix = randomUUID();
+  const owner = `owner-${suffix}@example.test`;
+  const member = `member-${suffix}@example.test`;
+  const visitor = `visitor-${suffix}@example.test`;
+  const password = 'devtrack-browser-test';
+  const memberPage = await browser.newPage({ baseURL });
+  const visitorPage = await browser.newPage({ baseURL });
+
+  for (const [target, name, email] of [[page, 'Owner', owner], [memberPage, 'Member', member], [visitorPage, 'Visitor', visitor]]) {
+    await target.goto('/register');
+    await target.getByLabel('Name').fill(name);
+    await target.getByLabel('Email').fill(email);
+    await target.getByLabel('Password').fill(password);
+    await target.getByRole('button', { name: 'Register' }).click();
+    await expect(target.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  }
+
+  await page.getByRole('link', { name: 'Projects', exact: true }).click();
+  await page.getByRole('button', { name: 'New project' }).click();
+  await page.getByLabel('Project name').fill('Account Portal');
+  await page.getByRole('button', { name: 'Create project' }).click();
+  await expect(page.getByRole('heading', { name: 'Account Portal' })).toBeVisible();
+  const board = page.url();
+  await page.getByRole('button', { name: 'Members' }).click();
+  await page.getByLabel('Member email').fill(member);
+  await page.getByRole('button', { name: 'Add member' }).click();
+  await expect(page.getByText(member, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Close dialog' }).click();
+  await page.getByRole('button', { name: 'New issue' }).click();
+  const issueForm = page.getByRole('dialog', { name: 'New issue' });
+  await issueForm.getByLabel('Title').fill('Preview login fails');
+  await issueForm.getByLabel('Description').fill('The preview page rejects valid credentials.');
+  await issueForm.getByLabel('Priority').selectOption('HIGH');
+  await issueForm.getByLabel('Assignee').selectOption({ label: `Member (${member})` });
+  await issueForm.getByRole('button', { name: 'Create issue' }).click();
+  await expect(page.getByRole('region', { name: 'Open', exact: true }).getByText('Preview login fails')).toBeVisible();
+
+  await memberPage.getByRole('link', { name: 'My Issues' }).click();
+  await memberPage.getByRole('link', { name: /Preview login fails/ }).click();
+  const issue = memberPage.url();
+  await memberPage.getByRole('button', { name: 'Start progress' }).click();
+  await memberPage.getByRole('button', { name: 'Resolve issue' }).click();
+  await expect(memberPage.getByRole('button', { name: 'Reopen issue' })).toBeVisible();
+  await memberPage.getByRole('link', { name: /Account Portal/ }).click();
+  await expect(memberPage.getByRole('region', { name: 'Resolved' }).getByText('Preview login fails')).toBeVisible();
+  await memberPage.setViewportSize({ width: 320, height: 800 });
+  await expect(memberPage.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+  expect(await memberPage.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await memberPage.getByLabel('Search issues').fill('valid credentials');
+  await memberPage.getByRole('button', { name: 'Search', exact: true }).click();
+  await memberPage.getByLabel('Priority').selectOption('LOW');
+  await expect(memberPage.getByText('No issues', { exact: true })).toHaveCount(3);
+  await memberPage.getByLabel('Priority').selectOption('HIGH');
+  await expect(memberPage).toHaveURL(/q=valid\+credentials&priority=HIGH/);
+  await memberPage.reload();
+  await expect(memberPage.getByLabel('Search issues')).toHaveValue('valid credentials');
+  await expect(memberPage.getByRole('region', { name: 'Resolved' }).getByText('Preview login fails')).toBeVisible();
+  await memberPage.getByRole('link', { name: 'Dashboard' }).click();
+  await expect(memberPage.getByText('Resolved', { exact: true }).first()).toBeVisible();
+  await expect(memberPage.locator('.stat').filter({ hasText: 'Total issues' })).toHaveText('Total issues1');
+  await expect(memberPage.getByRole('progressbar', { name: 'Resolved issues' })).toHaveAttribute('value', '1');
+  expect(await memberPage.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await visitorPage.goto(board);
+  await expect(visitorPage.getByRole('alert')).toContainText('Project not found');
+  await visitorPage.goto(issue);
+  await expect(visitorPage.getByRole('alert')).toContainText('Issue not found');
+  const deleteProject = page.getByRole('button', { name: 'Delete project' });
+  await deleteProject.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Delete project' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Delete project' })).not.toBeVisible();
+  await expect(deleteProject).toBeFocused();
+  await deleteProject.click();
+  await page.getByRole('dialog', { name: 'Delete project' }).getByRole('button', { name: 'Delete project' }).click();
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+  await memberPage.goto(issue);
+  await expect(memberPage.getByRole('alert')).toContainText('Issue not found');
+  await memberPage.getByRole('button', { name: 'Sign out' }).click();
+  await expect(memberPage.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+  await memberPage.getByLabel('Email').fill(member);
+  await memberPage.getByLabel('Password').fill(password);
+  await memberPage.getByRole('button', { name: 'Sign in' }).click();
+  await expect(memberPage.getByRole('alert')).toContainText('Issue not found');
+  await memberPage.close();
+  await visitorPage.close();
+});
