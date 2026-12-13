@@ -80,7 +80,7 @@ Open **[http://localhost:5173](http://localhost:5173)** and select **Create an a
 ### Startup troubleshooting
 
 - **Cannot connect to MongoDB:** Confirm the database is running and the replica set is initialized. With Docker, run `docker exec devtrack-mongo mongosh --quiet --eval "db.hello().isWritablePrimary"`; it should print `true`. With Atlas, check the database credentials and IP access list.
-- **Port 27017 is already in use:** With Docker, choose a different port and use it in both sides of `-p`, add `--port` with that same value after the image name, and use that port in the replica-set initialization and `MONGODB_URI`. With native MongoDB, change the port in the `mongod` command, both addresses in the initialization command, and `MONGODB_URI`.
+- **Port 27017 is already in use:** With Docker, choose a different port and use it in both sides of `-p`. Add `--port` with that value to the MongoDB server options after the image name, and to the `mongosh` command inside `docker exec`. Use the new port in the replica-set member address and `MONGODB_URI`. With native MongoDB, change the port in the `mongod` command, both addresses in the initialization command, and `MONGODB_URI`.
 - **Port 5000 is already in use:** Update `PORT` in `server/.env` and set `VITE_API_TARGET` to the new API URL before running `npm run dev` (for example, `http://127.0.0.1:5001`).
 - **Sign-in returns “Request origin is not allowed”:** Open `http://localhost:5173` rather than `http://127.0.0.1:5173`, or set `APP_ORIGIN` to the exact origin you use and restart the server.
 
