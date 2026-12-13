@@ -19,7 +19,7 @@ export function readConfig(env = process.env) {
   }
   return {
     mongoUri, jwtSecret, port, origin,
-    host: env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1',
+    host: env.HOST || (env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1'),
     secureCookies: appOrigin.protocol === 'https:',
   };
 }

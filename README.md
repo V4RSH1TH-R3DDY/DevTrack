@@ -4,54 +4,68 @@ DevTrack is a MERN issue tracker for software teams. Project owners add teammate
 
 ## Start here
 
-You need **Git**, **Node.js 24 LTS** (which includes npm), and **MongoDB running as a replica set**. Docker is one way to start MongoDB; an existing replica set or Atlas cluster also works. A standalone MongoDB server will not work because DevTrack uses transactions to delete a project and its issues together.
+### Run the full app with Docker (recommended)
 
-### 1. Clone the project and install dependencies
+You need **Git** and **Docker with the Docker Compose plugin** (included in Docker Desktop). You do not need to install Node.js or MongoDB on your computer.
+
+**1. Clone the repository.**
 
 ```sh
 git clone https://github.com/V4RSH1TH-R3DDY/DevTrack.git
 cd DevTrack
-node --version
-npm ci
 ```
 
-Run all `npm` commands from the `DevTrack` folder. The root `package-lock.json` covers both the React client and Express server.
+**2. Generate a local sign-in secret.** Run this once from the repository root. It creates a local `.env` file that Git ignores. If you already have this file, keep your existing secret.
 
-### 2. Start MongoDB
-
-**Option A — Docker.** With Docker running, create a MongoDB container:
+On macOS/Linux:
 
 ```sh
-docker run -d --name devtrack-mongo -p 127.0.0.1:27017:27017 -v devtrack-mongo-data:/data/db mongo:8.0 --replSet devtrack --bind_ip_all
+docker run --rm node:24-bookworm-slim node -e "console.log('DEVTRACK_JWT_SECRET=' + require('node:crypto').randomBytes(32).toString('hex'))" > .env
 ```
 
-Initialize the replica set **once**:
+On Windows PowerShell:
+
+```powershell
+docker run --rm node:24-bookworm-slim node -e "console.log('DEVTRACK_JWT_SECRET=' + require('node:crypto').randomBytes(32).toString('hex'))" | Set-Content -Encoding ascii .env
+```
+
+**3. Start DevTrack.**
 
 ```sh
-docker exec devtrack-mongo mongosh --quiet --eval "rs.initiate({_id:'devtrack',members:[{_id:0,host:'127.0.0.1:27017'}]})"
+docker compose up --build --wait
 ```
 
-If the shell cannot connect yet, wait a few seconds and retry. On later runs, start the same container with `docker start devtrack-mongo`; the named volume retains your data.
+Open **[http://localhost:8080](http://localhost:8080)** and select **Create an account**. The first startup downloads the base images, builds the app, and initializes a single-node MongoDB replica set. Express serves both the built React frontend and the API on the same URL. MongoDB is available only inside the Compose network.
 
-**Option B — Locally installed MongoDB.** If `mongod` and `mongosh` are already installed, run the following in a separate terminal (macOS/Linux):
+**4. Check or stop the stack.**
+
+```sh
+docker compose ps -a
+docker compose logs app mongo-init
+docker compose down
+```
+
+With the stack running, **[http://localhost:8080/api/health](http://localhost:8080/api/health)** should respond with `{"status":"ok"}`. `mongo-init` should show **Exited (0)** after the replica set is ready. `docker compose down` stops and removes the containers but keeps database data in a named volume.
+
+**If startup fails:** Make sure Docker is running and that `.env` in the repository root contains `DEVTRACK_JWT_SECRET`. If port `8080` is busy, add `DEVTRACK_PORT=8081` to that file, rerun `docker compose up --build --wait`, and open `http://localhost:8081`. Use `localhost` in the browser; `127.0.0.1` is a different origin for sign-in requests.
+
+### Run without Docker (optional)
+
+Use **Node.js 24 LTS**, npm, and a **MongoDB replica set** (local or Atlas). Atlas users need a database user and an allowed IP. A standalone MongoDB instance will not work because DevTrack uses transactions to delete a project and its issues together.
+
+If `mongod` and `mongosh` are already installed locally, start MongoDB in a separate terminal (macOS/Linux):
 
 ```sh
 mkdir -p "$HOME/.local/share/devtrack/mongo"
 mongod --dbpath "$HOME/.local/share/devtrack/mongo" --bind_ip 127.0.0.1 --port 27017 --replSet devtrack
 ```
 
-Initialize the replica set **once**, from a second terminal:
+Initialize it once from a second terminal: `mongosh 'mongodb://127.0.0.1:27017/?directConnection=true' --eval "rs.initiate({_id:'devtrack',members:[{_id:0,host:'127.0.0.1:27017'}]})"`.
+
+From the repository root, install dependencies and prepare the server environment:
 
 ```sh
-mongosh 'mongodb://127.0.0.1:27017/?directConnection=true' \
-  --eval "rs.initiate({_id:'devtrack',members:[{_id:0,host:'127.0.0.1:27017'}]})"
-```
-
-**Option C — Existing replica set or Atlas.** Skip the commands above. Use the cluster's connection string with `devtrack` as the database name. For Atlas, create a database user with access to that database and allow your IP in Atlas Network Access.
-
-### 3. Configure the API
-
-```sh
+npm ci
 cp server/.env.example server/.env
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
@@ -67,22 +81,13 @@ PORT=5000
 APP_ORIGIN=http://localhost:5173
 ```
 
-If you chose Atlas or another replica set, replace `MONGODB_URI` with your connection string. Keep `APP_ORIGIN` exactly as shown for local development, without a trailing slash. `server/.env` is ignored by Git.
-
-### 4. Run and check DevTrack
+If you chose Atlas or another replica set, replace `MONGODB_URI` with your connection string. Keep `APP_ORIGIN` at `http://localhost:5173` for Vite development. Start both processes:
 
 ```sh
 npm run dev
 ```
 
-Open **[http://localhost:5173](http://localhost:5173)** and select **Create an account**. The frontend forwards API requests to Express on port `5000`. To confirm that Express has connected to MongoDB, open **[http://localhost:5000/api/health](http://localhost:5000/api/health)** and check for `{"status":"ok"}`. Press `Ctrl+C` in the development terminal to stop the app.
-
-### Startup troubleshooting
-
-- **Cannot connect to MongoDB:** Confirm the database is running and the replica set is initialized. With Docker, run `docker exec devtrack-mongo mongosh --quiet --eval "db.hello().isWritablePrimary"`; it should print `true`. With Atlas, check the database credentials and IP access list.
-- **Port 27017 is already in use:** With Docker, choose a different port and use it in both sides of `-p`. Add `--port` with that value to the MongoDB server options after the image name, and to the `mongosh` command inside `docker exec`. Use the new port in the replica-set member address and `MONGODB_URI`. With native MongoDB, change the port in the `mongod` command, both addresses in the initialization command, and `MONGODB_URI`.
-- **Port 5000 is already in use:** Update `PORT` in `server/.env` and set `VITE_API_TARGET` to the new API URL before running `npm run dev` (for example, `http://127.0.0.1:5001`).
-- **Sign-in returns “Request origin is not allowed”:** Open `http://localhost:5173` rather than `http://127.0.0.1:5173`, or set `APP_ORIGIN` to the exact origin you use and restart the server.
+Open **[http://localhost:5173](http://localhost:5173)**. Vite proxies API requests to Express on port `5000`. If `5000` is occupied, change `PORT` in `server/.env` and set `VITE_API_TARGET` to the new API URL before running `npm run dev` (for example, `http://127.0.0.1:5001`).
 
 ## Evaluation walkthrough
 
@@ -93,7 +98,16 @@ Open **[http://localhost:5173](http://localhost:5173)** and select **Create an a
 5. Search for its title or description and combine priority, status, and assignee filters. Compare **Dashboard** with the board.
 6. Try opening the project and issue from an unrelated account. Then, as owner, edit and delete the project. Restart Express to confirm that persisted changes and deletions survive a restart.
 
-For ready-made data, set the database name in `MONGODB_URI` to `devtrack_demo` and run this from the project root:
+### Optional sample data
+
+**With Docker:** Add `DEVTRACK_DB=devtrack_demo` to the root `.env` and run:
+
+```sh
+docker compose up --wait
+docker compose exec -e DEMO_PASSWORD=choose-a-local-demo-password app node src/seed.js
+```
+
+**Without Docker:** Set the database name in `MONGODB_URI` to `devtrack_demo` in `server/.env`, restart the app, and run:
 
 ```sh
 DEMO_PASSWORD='choose-a-local-demo-password' npm run seed
@@ -101,7 +115,7 @@ DEMO_PASSWORD='choose-a-local-demo-password' npm run seed
 
 In PowerShell, set `$env:DEMO_PASSWORD = 'choose-a-local-demo-password'`, then run `npm run seed`.
 
-The seed writes only to `devtrack_demo` on the configured cluster and is disabled in production. It adds `owner@example.test`, `member@example.test`, and `visitor@example.test`, all using the password you chose. Re-running it does not duplicate the sample project or issues; it resets the demo accounts' passwords. Restart the app after changing its database.
+The seed writes only to `devtrack_demo` on the configured cluster and is disabled in production. It adds `owner@example.test`, `member@example.test`, and `visitor@example.test`, all using the password you chose. Re-running it resets those accounts' passwords without duplicating the sample project or issues. To switch back to an unseeded workspace, use `devtrack` as the database name again and restart the app.
 
 ## How the project is organized
 
@@ -117,6 +131,8 @@ Requests and responses use JSON. Browser sessions use a one-hour `HttpOnly` JWT 
 ```sh
 npx --yes newman@6 run postman/DevTrack.postman_collection.json --bail
 ```
+
+For the default Docker URL, add `--env-var baseUrl=http://localhost:8080 --env-var appOrigin=http://localhost:8080` to the Newman command, or set those collection variables in Postman.
 
 | Method | Route | Purpose |
 | --- | --- | --- |
